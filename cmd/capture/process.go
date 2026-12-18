@@ -123,7 +123,7 @@ func processVideo(ctx context.Context, api *client.Client, c *cache.Cache, outpu
 		d, err := api.SearchByCode(ctx, video.Code)
 		if err != nil {
 			fmt.Printf("  ❌ Failed to fetch movie data: %v\n", err)
-			quarantineFailed(outputDir, video)
+			handleFailed(outputDir, video)
 			return
 		}
 		detail = d
@@ -195,14 +195,60 @@ func processVideo(ctx context.Context, api *client.Client, c *cache.Cache, outpu
 			fmt.Printf("  📁 Video already in place: %s\n", newVideoPath)
 		} else {
 			fmt.Printf("  ⚠️  Target already exists, not overwriting: %s\n", newVideoPath)
-			quarantineFailed(outputDir, video)
+			handleFailed(outputDir, video)
 		}
 	} else if err := moveFile(video.Path, newVideoPath); err != nil {
 		fmt.Printf("  ❌ Failed to move video file: %v\n", err)
-		quarantineFailed(outputDir, video)
+		handleFailed(outputDir, video)
 	} else {
 		fmt.Printf("  📁 Moved video file to: %s\n", newVideoPath)
+		if keepSourceSymlink {
+			linkSourceBack(video.Path, newVideoPath, outputDir)
+		}
 	}
+}
+
+// handleFailed deals with a source that could not be processed: normally it is
+// parked in {output}/failed so later runs skip it. With --keep-source-symlink
+// the source must stay where the download client expects it (so seeding keeps
+// working), so it is left in place instead and retried on the next run.
+func handleFailed(outputDir string, video VideoFile) {
+	if keepSourceSymlink {
+		fmt.Printf("  ⚠️  Leaving source in place (--keep-source-symlink): %s\n", video.Path)
+		return
+	}
+	quarantineFailed(outputDir, video)
+}
+
+// linkSourceBack leaves a symlink at the original source path pointing at the
+// moved video, so download clients (e.g. qbittorrent) can keep seeding from
+// the original filename. Sources that already live inside the output tree
+// (e.g. --fix failed retries) get no backlink — that would just clutter
+// failures inside the managed tree.
+func linkSourceBack(src, dst, outputDir string) {
+	if absOut, err := filepath.Abs(outputDir); err == nil {
+		if absSrc, err := filepath.Abs(src); err == nil {
+			if rel, err := filepath.Rel(absOut, absSrc); err == nil &&
+				rel != ".." && !strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
+				return
+			}
+		}
+	}
+	// The source was moved away by moveFile; anything still there is not ours
+	// to replace.
+	if _, err := os.Lstat(src); err == nil {
+		fmt.Printf("  ⚠️  Source path still occupied, not creating backlink: %s\n", src)
+		return
+	}
+	target := dst
+	if abs, err := filepath.Abs(dst); err == nil {
+		target = abs
+	}
+	if err := os.Symlink(target, src); err != nil {
+		fmt.Printf("  ⚠️  Failed to create source backlink %s: %v\n", src, err)
+		return
+	}
+	fmt.Printf("  🔗 Source backlink created: %s -> %s\n", src, target)
 }
 
 // backfillActresses resolves and persists the actress list for a cache entry

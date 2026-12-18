@@ -15,18 +15,22 @@ import (
 )
 
 var (
-	inputDir      string
-	outputDir     string
-	cacheDir      string
-	noCache       bool
-	fix           string
-	proxyURL      string
-	insecure      bool
-	cookie        string
-	noFallback    bool
-	interval      time.Duration
-	retryBase     time.Duration
-	retryAttempts int
+	inputDir   string
+	outputDir  string
+	cacheDir   string
+	noCache    bool
+	fix        string
+	proxyURL   string
+	insecure   bool
+	cookie     string
+	noFallback bool
+	// keepSourceSymlink leaves a symlink at the original source path after a
+	// successful move (so qbittorrent keeps seeding) and keeps failed sources
+	// in place instead of parking them in {output}/failed.
+	keepSourceSymlink bool
+	interval          time.Duration
+	retryBase         time.Duration
+	retryAttempts     int
 )
 
 var rootCmd = &cobra.Command{
@@ -84,6 +88,7 @@ are created. See the README for details.`)
 	rootCmd.Flags().BoolVar(&insecure, "insecure", false, "Skip TLS certificate verification (for MITM proxies)")
 	rootCmd.Flags().StringVar(&cookie, "cookie", "", "Cookie header for javdb.com from a logged-in browser session (e.g. \"_jdb_session=...\")")
 	rootCmd.Flags().BoolVar(&noFallback, "no-fallback", false, "Only use javdb; do not fall back to r18.dev when a code is missing")
+	rootCmd.Flags().BoolVar(&keepSourceSymlink, "keep-source-symlink", false, "Leave a symlink at the original location (original filename) after moving a video, so download clients can keep seeding; failed files stay in place instead of moving to failed/")
 	rootCmd.Flags().DurationVar(&interval, "interval", 10*time.Second, "Minimum interval between HTTP requests (0 disables)")
 	rootCmd.Flags().DurationVar(&retryBase, "retry-base", 10*time.Second, "Initial retry backoff delay (doubles each retry)")
 	rootCmd.Flags().IntVar(&retryAttempts, "retry-attempts", 5, "Maximum attempts per request (1 disables retries)")

@@ -671,3 +671,79 @@ func TestRetryFailed(t *testing.T) {
 		t.Error("repeated retry created a suffixed duplicate")
 	}
 }
+
+// TestKeepSourceSymlink covers --keep-source-symlink: after the move, a
+// symlink with the original filename stays at the source location pointing at
+// the moved video (so clients keep seeding), the rescan skips that link, and a
+// source that fails to scrape is left in place instead of entering failed/.
+func TestKeepSourceSymlink(t *testing.T) {
+	prev := keepSourceSymlink
+	keepSourceSymlink = true
+	t.Cleanup(func() { keepSourceSymlink = prev })
+
+	base := t.TempDir()
+	in, out, cacheDir := filepath.Join(base, "in"), filepath.Join(base, "out"), filepath.Join(base, "cache")
+	if err := os.MkdirAll(in, 0755); err != nil {
+		t.Fatal(err)
+	}
+
+	c := cache.New(cacheDir)
+	cover := landscapeJPEG(t, 100, 60)
+	if err := c.Store("ABF-004", &cache.CacheEntry{
+		CachedAt: time.Now(), Detail: testDetail(), Poster: cover,
+		ExtraFanart: [][]byte{cover}, ActressesResolved: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	src := filepath.Join(in, "abf-004.mp4")
+	if err := os.WriteFile(src, []byte("seed-me"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	processVideo(context.Background(), nil, c, out, false, VideoFile{
+		Path: src, Filename: "abf-004.mp4", Code: "ABF-004",
+	}, fixTargets{})
+
+	// The source path must now be a symlink resolving to the moved video.
+	info, err := os.Lstat(src)
+	if err != nil {
+		t.Fatalf("source backlink missing: %v", err)
+	}
+	if info.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf("source is not a symlink: %v", info.Mode())
+	}
+	dst := filepath.Join(out, "video", "ABF-004", "ABF-004.mp4")
+	got, err := os.ReadFile(src)
+	if err != nil || string(got) != "seed-me" {
+		t.Errorf("backlink content = %q (err=%v), want moved video content", got, err)
+	}
+	if target, _ := os.Readlink(src); target != dst {
+		if resolved, err := filepath.EvalSymlinks(src); err != nil || resolved != dst {
+			t.Errorf("backlink target = %q, want %q", target, dst)
+		}
+	}
+
+	// The scanner ignores symlinks, so the backlink is not processed again.
+	files, err := scanVideoFiles(in, out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(files) != 0 {
+		t.Errorf("rescan found %d files, want 0", len(files))
+	}
+
+	// A source that cannot be scraped must stay in place, not move to failed/.
+	stuck := filepath.Join(in, "ZZZ-999.mp4")
+	if err := os.WriteFile(stuck, []byte("stuck"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	processVideo(context.Background(), nil, c, out, false, VideoFile{
+		Path: stuck, Filename: "ZZZ-999.mp4", Code: "ZZZ-999",
+	}, fixTargets{})
+	if _, err := os.Lstat(stuck); err != nil {
+		t.Errorf("failed source should stay in place: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(out, "failed")); !os.IsNotExist(err) {
+		t.Error("failed/ should not be populated with --keep-source-symlink")
+	}
+}

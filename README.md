@@ -14,6 +14,7 @@ A command-line tool that scans directories for video files, extracts movie codes
 - **NFO Generation**: Creates Kodi/Plex compatible NFO files with movie metadata
 - **Cover Download**: Downloads movie cover images as poster.jpg and fanart.jpg
 - **File Management**: Renames and moves video files to organized folders; sources that cannot be scraped (no exact match, network error, move failure) are parked in `{output}/failed/` so later runs skip them
+- **Source Backlink (Seeding)**: `--keep-source-symlink` leaves a symlink at the original location with the original filename after a successful move, so download clients (e.g. qbittorrent) can keep seeding; with this flag, failed files stay in place instead of being parked in `{output}/failed/`
 
 ## 2. Installation
 
@@ -102,6 +103,7 @@ sha256sum -c capture-linux-amd64.tar.gz.sha256
 - `--proxy`: HTTP proxy URL for API and image requests (e.g. `http://127.0.0.1:7890`)
 - `--insecure`: Skip TLS certificate verification (for MITM proxies)
 - `--no-fallback`: Only consult javdb; do not fall back to r18.dev when a code is missing (see §9.1). Useful when an English title from DMM is worse than no result at all
+- `--keep-source-symlink`: After moving a video into `output/video/CODE/`, leave a symlink at the original source path with the original filename pointing at the moved file, so a download client (qbittorrent) can keep seeding from the same path. The symlink is ignored by later scans (§4). With this flag, files that fail to scrape or move are **left in place** instead of being moved to `{output}/failed/` — so a failure never breaks seeding, but it is retried on every run until it succeeds
 - `--cookie`: Cookie header from a logged-in javdb browser session (e.g. `"_jdb_session=..."`), attached to javdb.com requests only. Some detail pages require login; copy the cookie from your browser's DevTools (Application → Cookies → javdb.com)
 - `--interval`: Base interval between HTTP requests, e.g. `30s`, `2m` (default: 10s; `0` disables). Each wait is randomized ±50% (10s → 5–15s) to avoid a fixed request rhythm. Applies to all requests (API + images); the SDK's internal rate limit runs at interval/3 as a safety net only
 - `--retry-base`: Initial retry backoff delay, doubles each retry (default: 10s)
@@ -123,7 +125,7 @@ sha256sum -c capture-linux-amd64.tar.gz.sha256
 5. **Folder Creation**: Creates `output/video/CODE/`
 6. **NFO Creation**: Generates Emby/Jellyfin-style NFO files: CDATA `CODE-Title` titles, sorttitle, customrating/mpaa `JP-18+`, maker/label/num, premiered/releasedate/release, dual `<genre>`+`<tag>`, website link, CRLF line endings; maker, director and duration are filled when available
 7. **Image Download**: Downloads the cover as poster.jpg and fanart.jpg
-8. **File Moving**: Renames video files to match codes and moves them into `output/video/CODE/`
+8. **File Moving**: Renames video files to match codes and moves them into `output/video/CODE/`. With `--keep-source-symlink`, the original path becomes a symlink to the moved file (original filename kept) for continued seeding; later scans skip symlinks, so it is not reprocessed
 9. **Actress Resolution**: javdb marks actresses with `class="actor-female"` on the detail page (every actress in multi-actress works; male co-stars carry no class — its SDK `Actor.Gender` field is always `unknown` because the SDK reads a `symbol` element the page no longer has). The detail page HTML is re-read once per code to recover the list, cached as `actresses`/`actresses_resolved`, so later runs and `--fix` make no extra request
 10. **Index Symlinks**: For every actress and tag, creates `output/actor/<name>/CODE` and `output/tag/<name>/CODE` symlinks pointing at the video folder. All actresses of a multi-actress work get links. Codes whose actress list could not be resolved fall back to linking every cast member
 
@@ -258,7 +260,7 @@ Padding only ever **adds** zeros, never strips them, and the prefix must stay by
 - Retries transient failures with exponential backoff (honors `Retry-After`)
 - Writes NFO/images/cache atomically; truncated files are detected and repaired on the next run
 - Permanent HTTP errors (400/401/403/404/410) fail fast instead of burning retries
-- Unresolvable files are quarantined to `failed/` so later runs skip them
+- Unresolvable files are quarantined to `failed/` so later runs skip them (with `--keep-source-symlink` they stay in place instead, so seeding is never interrupted)
 
 ### 9.1 Metadata sources
 
