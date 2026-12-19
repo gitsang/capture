@@ -1,6 +1,7 @@
 package main
 
 import (
+	"os"
 	"strings"
 	"testing"
 )
@@ -42,5 +43,31 @@ func TestFlagsRegistered(t *testing.T) {
 		if f.DefValue == "" && f.Value.Type() == "bool" && name != "fix" {
 			t.Errorf("flag --%s has no default", name)
 		}
+	}
+}
+
+func TestResolveCookie(t *testing.T) {
+	if got, err := resolveCookie("_jdb_session=abc"); err != nil || got != "_jdb_session=abc" {
+		t.Fatalf("literal: got %q, %v", got, err)
+	}
+	dir := t.TempDir()
+	f := dir + "/cookie.txt"
+	if err := os.WriteFile(f, []byte("\ufeffCookie: _jdb_session=abc\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := resolveCookie("@" + f); err != nil || got != "_jdb_session=abc" {
+		t.Fatalf("file: got %q, %v", got, err)
+	}
+	if _, err := resolveCookie("@"); err == nil {
+		t.Error("empty path should error")
+	}
+	if _, err := resolveCookie("@" + dir + "/missing.txt"); err == nil {
+		t.Error("missing file should error")
+	}
+	if err := os.WriteFile(f, []byte("  \n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := resolveCookie("@" + f); err == nil {
+		t.Error("empty file should error")
 	}
 }

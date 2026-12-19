@@ -86,7 +86,7 @@ are created. See the README for details.`)
 	rootCmd.Flags().Lookup("fix").NoOptDefVal = "missing"
 	rootCmd.Flags().StringVar(&proxyURL, "proxy", "", "HTTP proxy URL for API and image requests (e.g. http://127.0.0.1:7890)")
 	rootCmd.Flags().BoolVar(&insecure, "insecure", false, "Skip TLS certificate verification (for MITM proxies)")
-	rootCmd.Flags().StringVar(&cookie, "cookie", "", "Cookie header for javdb.com from a logged-in browser session (e.g. \"_jdb_session=...\")")
+	rootCmd.Flags().StringVar(&cookie, "cookie", "", "Cookie header for javdb.com from a logged-in browser session (e.g. \"_jdb_session=...\"), or \"@path\" to read it from a file")
 	rootCmd.Flags().BoolVar(&noFallback, "no-fallback", false, "Only use javdb; do not fall back to r18.dev when a code is missing")
 	rootCmd.Flags().BoolVar(&keepSourceSymlink, "keep-source-symlink", false, "Leave a symlink at the original location (original filename) after moving a video, so download clients can keep seeding; failed files stay in place instead of moving to failed/")
 	rootCmd.Flags().DurationVar(&interval, "interval", 10*time.Second, "Minimum interval between HTTP requests (0 disables)")
@@ -124,16 +124,55 @@ func main() {
 }
 
 // clientConfig collects the flags shared by both run modes.
-func clientConfig() client.Config {
+func clientConfig() (client.Config, error) {
+	c, err := resolveCookie(cookie)
+	if err != nil {
+		return client.Config{}, err
+	}
 	return client.Config{
 		Interval:      interval,
 		RetryBase:     retryBase,
 		RetryAttempts: retryAttempts,
 		ProxyURL:      proxyURL,
 		Insecure:      insecure,
-		Cookie:        cookie,
+		Cookie:        c,
 		NoFallback:    noFallback,
+	}, nil
+}
+
+// resolveCookie expands "@path" into the file's contents so the session
+// cookie can live in a file instead of on the command line. Surrounding
+// whitespace, a leading "Cookie:" prefix and blank lines are stripped.
+func resolveCookie(v string) (string, error) {
+	if !strings.HasPrefix(v, "@") {
+		return v, nil
 	}
+	path := strings.TrimPrefix(v, "@")
+	if path == "" {
+		return "", fmt.Errorf("cookie file path is empty after \"@\"")
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", fmt.Errorf("read cookie file: %w", err)
+	}
+	s := strings.TrimSpace(string(data))
+	s = strings.TrimPrefix(s, "\ufeff")
+	s = strings.TrimSpace(s)
+	if len(s) >= 7 && strings.EqualFold(s[:7], "cookie:") {
+		s = strings.TrimSpace(s[7:])
+	}
+	// Multiple lines are joined as cookie pairs.
+	parts := make([]string, 0, 2)
+	for _, line := range strings.Split(s, "\n") {
+		if line = strings.TrimSpace(line); line != "" {
+			parts = append(parts, line)
+		}
+	}
+	s = strings.Join(parts, "; ")
+	if s == "" {
+		return "", fmt.Errorf("cookie file %s is empty", path)
+	}
+	return s, nil
 }
 
 func runCapture(cmd *cobra.Command, args []string) {
@@ -176,7 +215,12 @@ func runCapture(cmd *cobra.Command, args []string) {
 			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 			return
 		}
-		api, err := client.New(clientConfig())
+		cfg, err := clientConfig()
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+			return
+		}
+		api, err := client.New(cfg)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "Failed to create client: %v\n", err)
 			return
@@ -208,7 +252,12 @@ func runCapture(cmd *cobra.Command, args []string) {
 	}
 	fmt.Printf("Found %d video files\n\n", len(videoFiles))
 
-	api, err := client.New(clientConfig())
+	cfg, err := clientConfig()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+		return
+	}
+	api, err := client.New(cfg)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Failed to create client: %v\n", err)
 		return
